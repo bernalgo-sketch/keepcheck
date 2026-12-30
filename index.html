@@ -1,0 +1,1792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KeepCheck — Grouped Checklists</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            keep: {
+              bg: '#f8f9fa',
+              surface: '#ffffff',
+              border: '#e0e0e0',
+              text: '#202124',
+              muted: '#5f6368',
+              amber: '#fbbc04',
+              amberLight: '#fef7e0',
+              blue: '#1a73e8',
+              blueLight: '#e8f0fe',
+              red: '#d93025',
+              redLight: '#fce8e6',
+              green: '#188038',
+              greenLight: '#e6f4ea',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #f8f9fa;
+      color: #202124;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overscroll-behavior-y: contain;
+    }
+
+    /* Prevent accidental text selection while dragging or long-pressing */
+    .no-select {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    /* Drag handle touch behavior */
+    .drag-handle {
+      touch-action: none;
+      cursor: grab;
+    }
+    .drag-handle:active {
+      cursor: grabbing;
+    }
+
+    /* Floating drag clone */
+    .drag-ghost {
+      position: fixed;
+      z-index: 9999;
+      pointer-events: none;
+      box-shadow: 0 12px 28px rgba(0,0,0,0.18), 0 4px 10px rgba(0,0,0,0.1);
+      transform: scale(1.02) rotate(0.5deg);
+      opacity: 0.96;
+      background: #ffffff;
+      border-radius: 12px;
+      border: 1.5px solid #1a73e8;
+    }
+
+    .drag-source-placeholder {
+      opacity: 0.3;
+      background: #e8f0fe !important;
+      border: 1.5px dashed #1a73e8 !important;
+    }
+
+    .drop-zone-active {
+      background-color: #f0f6ff !important;
+      border-color: #8ab4f8 !important;
+    }
+
+    .drop-indicator-line {
+      height: 3px;
+      background-color: #1a73e8;
+      border-radius: 999px;
+      margin: 2px 6px;
+      pointer-events: none;
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.15);
+    }
+
+    /* Smooth bottom sheet & modal transitions */
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.8; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes scaleIn {
+      from { transform: scale(0.95); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .animate-slide-up { animation: slideUp 0.22s cubic-bezier(0.2, 0, 0, 1) forwards; }
+    .animate-fade-in { animation: fadeIn 0.18s ease forwards; }
+    .animate-scale-in { animation: scaleIn 0.18s cubic-bezier(0.2, 0, 0, 1) forwards; }
+
+    /* Clean subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #dadce0; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #bdc1c6; }
+
+    /* Inline editable inputs */
+    .inline-input {
+      background: transparent;
+      border: none;
+      outline: none;
+      width: 100%;
+    }
+    .inline-input:focus {
+      outline: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-keep-bg text-keep-text">
+
+  <!-- Sticky Top App Bar -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-keep-border shadow-sm">
+    <div id="header-container" class="max-w-3xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
+      <!-- Populated dynamically by renderHeader() -->
+    </div>
+    <!-- Hidden file input for Import JSON backup restoration -->
+    <input
+      id="import-json-input"
+      type="file"
+      accept=".json,application/json"
+      class="hidden"
+      aria-label="Import JSON backup file"
+    />
+  </header>
+
+  <!-- Main Content Area -->
+  <main id="app-main" class="flex-1 max-w-3xl w-full mx-auto px-3 sm:px-4 py-4 pb-24">
+    <!-- Populated dynamically by render() -->
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2"></div>
+
+  <!-- Long-Press Action Sheet / Context Menu -->
+  <div id="action-sheet-overlay" class="fixed inset-0 z-50 hidden bg-black/40 backdrop-blur-[1px] animate-fade-in" aria-hidden="true">
+    <div id="action-sheet" class="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-white rounded-t-3xl sm:rounded-2xl sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 sm:shadow-2xl border border-keep-border overflow-hidden animate-slide-up">
+      <!-- Populated dynamically -->
+    </div>
+  </div>
+
+  <!-- Custom Modal (Confirm / Rename / New List) -->
+  <div id="modal-overlay" class="fixed inset-0 z-50 hidden bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4 animate-fade-in">
+    <div id="modal-card" class="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-keep-border overflow-hidden animate-scale-in">
+      <!-- Populated dynamically -->
+    </div>
+  </div>
+
+  <script>
+    /*************************************************************************
+     * DATA MODEL & LOCAL STORAGE PERSISTENCE
+     *************************************************************************/
+    const STORAGE_KEY = 'keepcheck_grouped_checklists_v1';
+
+    function uid(prefix = 'id') {
+      return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function createSeedData() {
+      return {
+        lists: [
+          {
+            id: uid('list'),
+            title: 'Weekly Shopping & Errands',
+            updatedAt: Date.now(),
+            groups: [
+              {
+                id: uid('grp'),
+                title: 'Groceries',
+                collapsed: false,
+                active: [
+                  { id: uid('itm'), text: 'Whole grain sourdough bread' },
+                  { id: uid('itm'), text: 'Greek yogurt (plain, large)' },
+                  { id: uid('itm'), text: 'Fresh avocados (3 ripe)' }
+                ],
+                done: [
+                  { id: uid('itm'), text: 'Eggs (1 dozen)' },
+                  { id: uid('itm'), text: 'Oat milk' }
+                ],
+                archived: [
+                  { id: uid('itm'), text: 'Saffron threads (buy next month)' }
+                ]
+              },
+              {
+                id: uid('grp'),
+                title: 'Weekend Errands',
+                collapsed: false,
+                active: [
+                  { id: uid('itm'), text: 'Drop off dry cleaning before 2 PM' },
+                  { id: uid('itm'), text: 'Pick up prescription at pharmacy' }
+                ],
+                done: [
+                  { id: uid('itm'), text: 'Refill car washer fluid' }
+                ],
+                archived: [
+                  { id: uid('itm'), text: 'Return library book (already auto-renewed)' }
+                ]
+              }
+            ]
+          }
+        ]
+      };
+    }
+
+    let state = loadState();
+    let currentListId = null; // null = Home overview
+    let editingItemId = null;
+    let editingGroupId = null;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          const seeded = createSeedData();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+          return seeded;
+        }
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.lists)) {
+          throw new Error('Invalid storage shape');
+        }
+        return parsed;
+      } catch (err) {
+        console.warn('Resetting corrupted state:', err);
+        const seeded = createSeedData();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+        return seeded;
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        showToast('Could not save to localStorage');
+      }
+    }
+
+    function getCurrentList() {
+      return state.lists.find(l => l.id === currentListId) || null;
+    }
+
+    function touchList(list) {
+      if (list) list.updatedAt = Date.now();
+    }
+
+    /*************************************************************************
+     * TOAST & CUSTOM MODALS (No alert() / confirm())
+     *************************************************************************/
+    let toastTimer = null;
+    function showToast(message) {
+      const container = document.getElementById('toast-container');
+      container.innerHTML = '';
+      const el = document.createElement('div');
+      el.className = 'bg-keep-text text-white text-sm font-medium px-4 py-2.5 rounded-full shadow-lg animate-fade-in';
+      el.textContent = message;
+      container.appendChild(el);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.remove();
+      }, 2200);
+    }
+
+    function openModal(htmlContent) {
+      const overlay = document.getElementById('modal-overlay');
+      const card = document.getElementById('modal-card');
+      card.innerHTML = htmlContent;
+      overlay.classList.remove('hidden');
+      overlay.onclick = (e) => {
+        if (e.target === overlay) closeModal();
+      };
+    }
+
+    function closeModal() {
+      document.getElementById('modal-overlay').classList.add('hidden');
+      document.getElementById('modal-card').innerHTML = '';
+    }
+
+    function openConfirmModal({ title, message, confirmLabel = 'Delete', onConfirm }) {
+      openModal(`
+        <div class="p-5">
+          <h3 class="text-base font-semibold text-keep-text mb-1.5">${escapeHtml(title)}</h3>
+          <p class="text-sm text-keep-muted leading-relaxed">${escapeHtml(message)}</p>
+        </div>
+        <div class="px-5 py-3 bg-gray-50 flex items-center justify-end gap-2 border-t border-keep-border">
+          <button id="modal-cancel-btn" class="px-4 py-2 text-sm font-medium text-keep-muted hover:bg-gray-200/70 rounded-xl transition">Cancel</button>
+          <button id="modal-confirm-btn" class="px-4 py-2 text-sm font-semibold text-white bg-keep-red hover:bg-red-700 rounded-xl transition shadow-sm">${escapeHtml(confirmLabel)}</button>
+        </div>
+      `);
+      document.getElementById('modal-cancel-btn').onclick = closeModal;
+      document.getElementById('modal-confirm-btn').onclick = () => {
+        closeModal();
+        onConfirm();
+      };
+    }
+
+    function openTextModal({ title, label, placeholder, initialValue = '', submitLabel = 'Save', onSubmit }) {
+      openModal(`
+        <form id="modal-text-form" class="p-5">
+          <h3 class="text-base font-semibold text-keep-text mb-3">${escapeHtml(title)}</h3>
+          <label class="block text-xs font-medium text-keep-muted mb-1.5">${escapeHtml(label)}</label>
+          <input
+            id="modal-text-input"
+            type="text"
+            value="${escapeAttr(initialValue)}"
+            placeholder="${escapeAttr(placeholder)}"
+            class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-keep-border focus:border-keep-blue focus:ring-2 focus:ring-blue-100 outline-none transition"
+            autocomplete="off"
+          />
+          <div class="mt-5 flex items-center justify-end gap-2">
+            <button type="button" id="modal-cancel-btn" class="px-4 py-2 text-sm font-medium text-keep-muted hover:bg-gray-100 rounded-xl transition">Cancel</button>
+            <button type="submit" class="px-4 py-2 text-sm font-semibold text-white bg-keep-blue hover:bg-blue-700 rounded-xl transition shadow-sm">${escapeHtml(submitLabel)}</button>
+          </div>
+        </form>
+      `);
+      const input = document.getElementById('modal-text-input');
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 30);
+      document.getElementById('modal-cancel-btn').onclick = closeModal;
+      document.getElementById('modal-text-form').onsubmit = (e) => {
+        e.preventDefault();
+        const val = input.value.trim();
+        if (!val) return;
+        closeModal();
+        onSubmit(val);
+      };
+    }
+
+    /*************************************************************************
+     * ESCAPING HELPERS
+     *************************************************************************/
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str);
+    }
+
+    /*************************************************************************
+     * SVG ICONS (Clean Google Keep style)
+     *************************************************************************/
+    const ICONS = {
+      logo: `<svg class="w-6 h-6 text-keep-amber shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>`,
+      back: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>`,
+      plus: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+      edit: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+      trash: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+      cross: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`,
+      restore: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`,
+      grip: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>`,
+      more: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>`,
+      chevronDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+      check: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      arrowUp: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
+      arrowDown: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>`,
+      top: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14M12 7v14M7 12l5-5 5 5"/></svg>`,
+      bottom: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21h14M12 3v14M7 12l5 5 5-5"/></svg>`,
+      folderMove: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6M9 14l3-3 3 3"/></svg>`,
+      download: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+      upload: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`
+    };
+
+    /*************************************************************************
+     * JSON EXPORT / IMPORT (BACKUP & RESTORE)
+     *************************************************************************/
+    const BACKUP_SCHEMA_VERSION = 1;
+
+    function formatLocalDateStamp(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function exportChecklistsJson() {
+      try {
+        const payload = {
+          schemaVersion: BACKUP_SCHEMA_VERSION,
+          exportedAt: new Date().toISOString(),
+          app: 'KeepCheck',
+          lists: state.lists
+        };
+        const jsonStr = JSON.stringify(payload, null, 2);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const filename = `keepcheck-backup-${formatLocalDateStamp()}.json`;
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`Exported ${filename}`);
+      } catch (err) {
+        console.error('Export failed:', err);
+        showToast('Could not export JSON backup');
+      }
+    }
+
+    function normalizeItemArray(rawItems) {
+      if (!Array.isArray(rawItems)) return [];
+      const normalized = [];
+      for (const entry of rawItems) {
+        if (typeof entry === 'string') {
+          const text = entry.trim();
+          if (text) normalized.push({ id: uid('itm'), text });
+          continue;
+        }
+        if (!entry || typeof entry !== 'object') continue;
+        const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+        if (!text) continue;
+        const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : uid('itm');
+        normalized.push({ id, text });
+      }
+      return normalized;
+    }
+
+    function normalizeGroup(rawGroup, index = 0) {
+      const grp = rawGroup && typeof rawGroup === 'object' ? rawGroup : {};
+      const title = typeof grp.title === 'string' && grp.title.trim()
+        ? grp.title.trim()
+        : `Imported Group ${index + 1}`;
+      return {
+        id: typeof grp.id === 'string' && grp.id.trim() ? grp.id.trim() : uid('grp'),
+        title,
+        collapsed: Boolean(grp.collapsed),
+        active: normalizeItemArray(grp.active),
+        done: normalizeItemArray(grp.done),
+        archived: normalizeItemArray(grp.archived)
+      };
+    }
+
+    function normalizeImportedLists(rawData) {
+      let rawLists = null;
+      if (Array.isArray(rawData)) {
+        rawLists = rawData;
+      } else if (rawData && typeof rawData === 'object' && Array.isArray(rawData.lists)) {
+        rawLists = rawData.lists;
+      } else {
+        throw new Error('JSON must contain a "lists" array.');
+      }
+
+      if (rawLists.length === 0) {
+        throw new Error('Backup file contains no checklists.');
+      }
+
+      return rawLists.map((rawList, idx) => {
+        const lst = rawList && typeof rawList === 'object' ? rawList : {};
+        const title = typeof lst.title === 'string' && lst.title.trim()
+          ? lst.title.trim()
+          : `Imported Checklist ${idx + 1}`;
+        const groups = Array.isArray(lst.groups)
+          ? lst.groups.map((g, gIdx) => normalizeGroup(g, gIdx))
+          : [];
+
+        return {
+          id: typeof lst.id === 'string' && lst.id.trim() ? lst.id.trim() : uid('list'),
+          title,
+          updatedAt: typeof lst.updatedAt === 'number' && Number.isFinite(lst.updatedAt)
+            ? lst.updatedAt
+            : Date.now(),
+          groups
+        };
+      });
+    }
+
+    function cloneListsWithFreshIds(lists) {
+      return lists.map(lst => ({
+        id: uid('list'),
+        title: lst.title,
+        updatedAt: Date.now(),
+        groups: lst.groups.map(grp => ({
+          id: uid('grp'),
+          title: grp.title,
+          collapsed: Boolean(grp.collapsed),
+          active: grp.active.map(it => ({ id: uid('itm'), text: it.text })),
+          done: grp.done.map(it => ({ id: uid('itm'), text: it.text })),
+          archived: grp.archived.map(it => ({ id: uid('itm'), text: it.text }))
+        }))
+      }));
+    }
+
+    function openImportModeModal(importedLists, exportedAtLabel) {
+      const groupTotal = importedLists.reduce((sum, l) => sum + l.groups.length, 0);
+      const itemTotal = importedLists.reduce(
+        (sum, l) => sum + l.groups.reduce((gSum, g) => gSum + g.active.length + g.done.length + g.archived.length, 0),
+        0
+      );
+
+      openModal(`
+        <div class="p-5">
+          <h3 class="text-base font-semibold text-keep-text mb-1">Import JSON Backup</h3>
+          <p class="text-xs text-keep-muted mb-3">
+            Found <strong>${importedLists.length}</strong> ${importedLists.length === 1 ? 'list' : 'lists'},
+            <strong>${groupTotal}</strong> ${groupTotal === 1 ? 'group' : 'groups'}, and
+            <strong>${itemTotal}</strong> ${itemTotal === 1 ? 'item' : 'items'}${exportedAtLabel ? ` · Exported ${escapeHtml(exportedAtLabel)}` : ''}.
+          </p>
+          <div class="space-y-2.5">
+            <button id="import-merge-btn" class="w-full text-left p-3.5 rounded-xl border border-keep-border hover:border-keep-blue hover:bg-keep-blueLight/40 transition">
+              <div class="text-sm font-semibold text-keep-text">Merge / Append</div>
+              <div class="text-xs text-keep-muted mt-0.5">Keep your existing checklists and append imported lists &amp; groups with fresh IDs.</div>
+            </button>
+            <button id="import-replace-btn" class="w-full text-left p-3.5 rounded-xl border border-red-200 hover:border-keep-red hover:bg-keep-redLight/40 transition">
+              <div class="text-sm font-semibold text-keep-red">Replace Current Lists</div>
+              <div class="text-xs text-keep-muted mt-0.5">Overwrite all current checklists in this browser with the backup.</div>
+            </button>
+          </div>
+        </div>
+        <div class="px-5 py-3 bg-gray-50 flex justify-end border-t border-keep-border">
+          <button id="import-cancel-btn" class="px-4 py-2 text-sm font-medium text-keep-muted hover:bg-gray-200/70 rounded-xl transition">Cancel</button>
+        </div>
+      `);
+
+      document.getElementById('import-cancel-btn').onclick = closeModal;
+
+      document.getElementById('import-merge-btn').onclick = () => {
+        closeModal();
+        const appended = cloneListsWithFreshIds(importedLists);
+        state.lists = [...appended, ...state.lists];
+        saveState();
+        render();
+        showToast(`Merged ${appended.length} ${appended.length === 1 ? 'checklist' : 'checklists'}`);
+      };
+
+      document.getElementById('import-replace-btn').onclick = () => {
+        closeModal();
+        const replaced = cloneListsWithFreshIds(importedLists);
+        state.lists = replaced;
+        currentListId = null;
+        editingItemId = null;
+        editingGroupId = null;
+        saveState();
+        render();
+        showToast(`Replaced with ${replaced.length} imported ${replaced.length === 1 ? 'checklist' : 'checklists'}`);
+      };
+    }
+
+    function handleImportFileSelected(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || ''));
+          const normalizedLists = normalizeImportedLists(parsed);
+          const exportedAtLabel = parsed && typeof parsed === 'object' && typeof parsed.exportedAt === 'string'
+            ? parsed.exportedAt.slice(0, 10)
+            : '';
+          openImportModeModal(normalizedLists, exportedAtLabel);
+        } catch (err) {
+          console.error('Import validation error:', err);
+          showToast(err?.message ? `Import failed: ${err.message}` : 'Invalid JSON backup file');
+        }
+      };
+      reader.onerror = () => {
+        showToast('Could not read selected file');
+      };
+      reader.readAsText(file);
+    }
+
+    /*************************************************************************
+     * CORE STATE MUTATIONS
+     *************************************************************************/
+    function createNewList(title) {
+      const list = {
+        id: uid('list'),
+        title: title.trim(),
+        updatedAt: Date.now(),
+        groups: [
+          {
+            id: uid('grp'),
+            title: 'General',
+            collapsed: false,
+            active: [],
+            done: [],
+            archived: []
+          }
+        ]
+      };
+      state.lists.unshift(list);
+      saveState();
+      currentListId = list.id;
+      render();
+      showToast('Checklist created');
+    }
+
+    function renameList(listId, newTitle) {
+      const list = state.lists.find(l => l.id === listId);
+      if (!list) return;
+      list.title = newTitle.trim();
+      touchList(list);
+      saveState();
+      render();
+    }
+
+    function deleteList(listId) {
+      state.lists = state.lists.filter(l => l.id !== listId);
+      if (currentListId === listId) currentListId = null;
+      saveState();
+      render();
+      showToast('Checklist deleted');
+    }
+
+    function addGroup(listId, title = 'New Group') {
+      const list = state.lists.find(l => l.id === listId);
+      if (!list) return;
+      const grp = {
+        id: uid('grp'),
+        title: title.trim() || 'Untitled Group',
+        collapsed: false,
+        active: [],
+        done: [],
+        archived: []
+      };
+      list.groups.push(grp);
+      touchList(list);
+      saveState();
+      editingGroupId = grp.id;
+      render();
+      setTimeout(() => {
+        const el = document.querySelector(`[data-group-title-input="${grp.id}"]`);
+        if (el) {
+          el.focus();
+          el.select();
+        }
+      }, 30);
+    }
+
+    function toggleGroupCollapse(groupId) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      grp.collapsed = !grp.collapsed;
+      saveState();
+      render();
+    }
+
+    function renameGroup(groupId, newTitle) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      grp.title = newTitle.trim() || 'Untitled Group';
+      touchList(list);
+      saveState();
+    }
+
+    function deleteGroup(groupId) {
+      const list = getCurrentList();
+      if (!list) return;
+      list.groups = list.groups.filter(g => g.id !== groupId);
+      touchList(list);
+      saveState();
+      render();
+      showToast('Task group deleted');
+    }
+
+    function addItem(groupId, text) {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      grp.active.push({ id: uid('itm'), text: trimmed });
+      grp.collapsed = false;
+      touchList(list);
+      saveState();
+      render();
+    }
+
+    function updateItemText(groupId, category, itemId, newText) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      const item = grp[category].find(i => i.id === itemId);
+      if (!item) return;
+      const trimmed = newText.trim();
+      if (trimmed) {
+        item.text = trimmed;
+        touchList(list);
+        saveState();
+      }
+      editingItemId = null;
+      render();
+    }
+
+    function moveItemBetweenCategories(groupId, fromCat, itemId, toCat, toastMsg) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      const idx = grp[fromCat].findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+      const [item] = grp[fromCat].splice(idx, 1);
+      grp[toCat].push(item);
+      touchList(list);
+      saveState();
+      render();
+      if (toastMsg) showToast(toastMsg);
+    }
+
+    function deleteArchivedItem(groupId, itemId) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      const idx = grp.archived.findIndex(i => i.id === itemId);
+      if (idx === -1) return; // Strictly only allow deleting from archived
+      grp.archived.splice(idx, 1);
+      touchList(list);
+      saveState();
+      render();
+      showToast('Item permanently deleted');
+    }
+
+    function reorderItemWithinCategory(groupId, category, itemId, action) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      const arr = grp[category];
+      const idx = arr.findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+
+      if (action === 'up' && idx > 0) {
+        [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+      } else if (action === 'down' && idx < arr.length - 1) {
+        [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+      } else if (action === 'first' && idx > 0) {
+        const [item] = arr.splice(idx, 1);
+        arr.unshift(item);
+      } else if (action === 'last' && idx < arr.length - 1) {
+        const [item] = arr.splice(idx, 1);
+        arr.push(item);
+      }
+      touchList(list);
+      saveState();
+      render();
+    }
+
+    function moveItemToOtherGroupActive(fromGroupId, fromCat, itemId, toGroupId) {
+      const list = getCurrentList();
+      const fromGrp = list?.groups.find(g => g.id === fromGroupId);
+      const toGrp = list?.groups.find(g => g.id === toGroupId);
+      if (!fromGrp || !toGrp) return;
+      const idx = fromGrp[fromCat].findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+      const [item] = fromGrp[fromCat].splice(idx, 1);
+      toGrp.active.push(item);
+      toGrp.collapsed = false;
+      touchList(list);
+      saveState();
+      render();
+      showToast(`Moved to "${toGrp.title}" → Active`);
+    }
+
+    function relocateItemByDrop(fromGroupId, fromCat, itemId, toGroupId, toCat, toIndex) {
+      const list = getCurrentList();
+      const fromGrp = list?.groups.find(g => g.id === fromGroupId);
+      const toGrp = list?.groups.find(g => g.id === toGroupId);
+      if (!fromGrp || !toGrp) return;
+
+      const sourceArr = fromGrp[fromCat];
+      const sourceIdx = sourceArr.findIndex(i => i.id === itemId);
+      if (sourceIdx === -1) return;
+
+      const targetArr = toGrp[toCat];
+      const [movedItem] = sourceArr.splice(sourceIdx, 1);
+
+      let insertIdx = toIndex;
+      if (fromGroupId === toGroupId && fromCat === toCat && sourceIdx < toIndex) {
+        insertIdx = Math.max(0, toIndex - 1);
+      }
+      insertIdx = Math.max(0, Math.min(insertIdx, targetArr.length));
+      targetArr.splice(insertIdx, 0, movedItem);
+
+      touchList(list);
+      saveState();
+      render();
+    }
+
+    /*************************************************************************
+     * LONG-PRESS CONTEXT MENU (BOTTOM SHEET)
+     *************************************************************************/
+    function openItemActionSheet(groupId, category, itemId) {
+      const list = getCurrentList();
+      const grp = list?.groups.find(g => g.id === groupId);
+      if (!grp) return;
+      const arr = grp[category];
+      const idx = arr.findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+      const item = arr[idx];
+
+      const isFirst = idx === 0;
+      const isLast = idx === arr.length - 1;
+      const otherGroups = list.groups.filter(g => g.id !== groupId);
+
+      const categoryLabel = category === 'active' ? 'Active' : category === 'done' ? 'Done' : 'Archived';
+
+      const overlay = document.getElementById('action-sheet-overlay');
+      const sheet = document.getElementById('action-sheet');
+
+      sheet.innerHTML = `
+        <div class="flex flex-col max-h-[82vh]">
+          <!-- Drag handle bar -->
+          <div class="w-10 h-1 bg-gray-300 rounded-full mx-auto mt-3 mb-1 sm:hidden"></div>
+          
+          <!-- Item Header -->
+          <div class="px-5 py-3 border-b border-keep-border">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-keep-muted mb-0.5">
+              ${escapeHtml(grp.title)} · ${categoryLabel}
+            </div>
+            <div class="text-sm font-medium text-keep-text line-clamp-2 ${category === 'archived' ? 'line-through text-keep-muted' : ''}">
+              ${escapeHtml(item.text)}
+            </div>
+          </div>
+
+          <div class="overflow-y-auto p-2 space-y-1">
+            <!-- Reorder within same category -->
+            <div class="px-3 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-keep-muted">
+              Reorder in ${categoryLabel}
+            </div>
+            <button data-sheet-action="up" ${isFirst ? 'disabled' : ''} class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${isFirst ? 'text-gray-300 cursor-not-allowed' : 'text-keep-text hover:bg-gray-100 active:bg-gray-200'}">
+              ${ICONS.arrowUp}
+              <span>Move up</span>
+            </button>
+            <button data-sheet-action="down" ${isLast ? 'disabled' : ''} class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${isLast ? 'text-gray-300 cursor-not-allowed' : 'text-keep-text hover:bg-gray-100 active:bg-gray-200'}">
+              ${ICONS.arrowDown}
+              <span>Move down</span>
+            </button>
+            <button data-sheet-action="first" ${isFirst ? 'disabled' : ''} class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${isFirst ? 'text-gray-300 cursor-not-allowed' : 'text-keep-text hover:bg-gray-100 active:bg-gray-200'}">
+              ${ICONS.top}
+              <span>Move to first</span>
+            </button>
+            <button data-sheet-action="last" ${isLast ? 'disabled' : ''} class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${isLast ? 'text-gray-300 cursor-not-allowed' : 'text-keep-text hover:bg-gray-100 active:bg-gray-200'}">
+              ${ICONS.bottom}
+              <span>Move to last</span>
+            </button>
+
+            <!-- Move to another group -> Active -->
+            <div class="border-t border-keep-border my-2 pt-2">
+              <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-keep-muted">
+                Move to another group → Active
+              </div>
+              ${otherGroups.length === 0
+                ? `<div class="px-3 py-2 text-xs text-keep-muted italic">No other task groups in this checklist yet.</div>`
+                : otherGroups.map(og => `
+                  <button data-move-group="${og.id}" class="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-keep-text hover:bg-keep-blueLight hover:text-keep-blue active:bg-blue-100 transition">
+                    <span class="flex items-center gap-3 truncate">
+                      ${ICONS.folderMove}
+                      <span class="truncate">${escapeHtml(og.title)}</span>
+                    </span>
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-keep-muted shrink-0">Active</span>
+                  </button>
+                `).join('')
+              }
+            </div>
+          </div>
+
+          <div class="p-3 border-t border-keep-border bg-gray-50">
+            <button id="sheet-close-btn" class="w-full py-2.5 rounded-xl text-sm font-semibold text-keep-muted bg-white border border-keep-border hover:bg-gray-100 transition">
+              Cancel
+            </button>
+          </div>
+        </div>
+      `;
+
+      overlay.classList.remove('hidden');
+      overlay.setAttribute('aria-hidden', 'false');
+
+      const closeSheet = () => {
+        overlay.classList.add('hidden');
+        overlay.setAttribute('aria-hidden', 'true');
+        sheet.innerHTML = '';
+      };
+
+      overlay.onclick = (e) => {
+        if (e.target === overlay) closeSheet();
+      };
+      document.getElementById('sheet-close-btn').onclick = closeSheet;
+
+      sheet.querySelectorAll('[data-sheet-action]').forEach(btn => {
+        btn.onclick = () => {
+          const action = btn.getAttribute('data-sheet-action');
+          closeSheet();
+          reorderItemWithinCategory(groupId, category, itemId, action);
+        };
+      });
+
+      sheet.querySelectorAll('[data-move-group]').forEach(btn => {
+        btn.onclick = () => {
+          const toGroupId = btn.getAttribute('data-move-group');
+          closeSheet();
+          moveItemToOtherGroupActive(groupId, category, itemId, toGroupId);
+        };
+      });
+    }
+
+    /*************************************************************************
+     * RENDER FUNCTIONS
+     *************************************************************************/
+    function render() {
+      renderHeader();
+      if (!currentListId) {
+        renderHomeView();
+      } else {
+        renderChecklistView();
+      }
+      bindDynamicEvents();
+    }
+
+    function renderHeader() {
+      const container = document.getElementById('header-container');
+      const list = getCurrentList();
+
+      const backupButtonsHtml = `
+        <button id="btn-export-json" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-keep-border bg-white hover:bg-gray-100 text-keep-text text-xs sm:text-sm font-medium transition active:scale-95 shrink-0" title="Export JSON backup">
+          ${ICONS.download}
+          <span class="hidden md:inline">Export JSON</span>
+        </button>
+        <button id="btn-import-json" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-keep-border bg-white hover:bg-gray-100 text-keep-text text-xs sm:text-sm font-medium transition active:scale-95 shrink-0" title="Import JSON backup">
+          ${ICONS.upload}
+          <span class="hidden md:inline">Import JSON</span>
+        </button>
+      `;
+
+      if (!list) {
+        container.innerHTML = `
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${ICONS.logo}
+            <h1 class="text-lg font-semibold tracking-tight text-keep-text truncate">KeepCheck</h1>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${backupButtonsHtml}
+            <button id="btn-new-list-top" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-keep-amberLight hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs sm:text-sm font-semibold transition active:scale-95">
+              ${ICONS.plus}
+              <span>New List</span>
+            </button>
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <button id="btn-back-home" class="p-2 -ml-2 rounded-full hover:bg-gray-100 text-keep-muted transition" aria-label="Back to lists">
+              ${ICONS.back}
+            </button>
+            <input
+              id="list-title-input"
+              type="text"
+              value="${escapeAttr(list.title)}"
+              class="inline-input text-base sm:text-lg font-semibold text-keep-text truncate px-1.5 py-1 rounded-lg hover:bg-gray-100 focus:bg-gray-100 transition"
+              aria-label="Checklist title"
+            />
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            ${backupButtonsHtml}
+            <button id="btn-add-group-top" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-keep-blueLight hover:bg-blue-100 text-keep-blue text-sm font-semibold transition active:scale-95">
+              ${ICONS.plus}
+              <span class="hidden sm:inline">Group</span>
+            </button>
+            <button id="btn-delete-current-list" class="p-2 rounded-full hover:bg-keep-redLight text-keep-muted hover:text-keep-red transition" aria-label="Delete checklist" title="Delete checklist">
+              ${ICONS.trash}
+            </button>
+          </div>
+        `;
+      }
+
+      const btnExport = document.getElementById('btn-export-json');
+      if (btnExport) btnExport.onclick = exportChecklistsJson;
+
+      const btnImport = document.getElementById('btn-import-json');
+      const importInput = document.getElementById('import-json-input');
+      if (btnImport && importInput) {
+        btnImport.onclick = () => {
+          importInput.value = '';
+          importInput.click();
+        };
+        importInput.onchange = (e) => {
+          const file = e.target.files && e.target.files[0];
+          handleImportFileSelected(file);
+        };
+      }
+    }
+
+    function renderHomeView() {
+      const main = document.getElementById('app-main');
+
+      if (state.lists.length === 0) {
+        main.innerHTML = `
+          <div class="mt-16 flex flex-col items-center text-center px-4">
+            <div class="w-16 h-16 rounded-2xl bg-keep-amberLight border border-amber-200 flex items-center justify-center mb-4">
+              ${ICONS.logo}
+            </div>
+            <h2 class="text-lg font-semibold text-keep-text mb-1">No checklists yet</h2>
+            <p class="text-sm text-keep-muted max-w-xs mb-5">Create your first grouped checklist to organize tasks into Active, Done, and Archived.</p>
+            <button id="btn-empty-new-list" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-keep-blue text-white text-sm font-semibold shadow-sm hover:bg-blue-700 transition">
+              ${ICONS.plus}
+              Create Checklist
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      main.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          ${state.lists.map(list => {
+            const groupCount = list.groups.length;
+            const totalActive = list.groups.reduce((acc, g) => acc + g.active.length, 0);
+            const totalDone = list.groups.reduce((acc, g) => acc + g.done.length, 0);
+            const totalArchived = list.groups.reduce((acc, g) => acc + g.archived.length, 0);
+
+            const previewItems = [];
+            for (const g of list.groups) {
+              for (const item of g.active) {
+                if (previewItems.length < 4) {
+                  previewItems.push({ group: g.title, text: item.text });
+                }
+              }
+            }
+
+            return `
+              <article data-open-list="${list.id}" class="group bg-white rounded-2xl border border-keep-border hover:border-gray-300 hover:shadow-md transition-all p-4 flex flex-col justify-between cursor-pointer active:scale-[0.99]">
+                <div>
+                  <div class="flex items-start justify-between gap-2 mb-2">
+                    <h2 class="text-base font-semibold text-keep-text leading-snug line-clamp-2">${escapeHtml(list.title)}</h2>
+                    <div class="flex items-center gap-0.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                      <button data-rename-list="${list.id}" class="p-1.5 rounded-lg hover:bg-gray-100 text-keep-muted hover:text-keep-text transition" title="Rename checklist">
+                        ${ICONS.edit}
+                      </button>
+                      <button data-delete-list="${list.id}" class="p-1.5 rounded-lg hover:bg-keep-redLight text-keep-muted hover:text-keep-red transition" title="Delete checklist">
+                        ${ICONS.trash}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="space-y-1.5 mb-3.5 min-h-[3.5rem]">
+                    ${previewItems.length > 0
+                      ? previewItems.map(p => `
+                          <div class="flex items-center gap-2 text-sm text-keep-text/90">
+                            <span class="w-3.5 h-3.5 rounded border border-gray-400 shrink-0"></span>
+                            <span class="truncate">${escapeHtml(p.text)}</span>
+                          </div>
+                        `).join('')
+                      : `<p class="text-xs text-keep-muted italic py-1">No active items right now.</p>`
+                    }
+                  </div>
+                </div>
+
+                <div class="flex items-center flex-wrap gap-1.5 pt-2.5 border-t border-gray-100 text-[11px] font-medium text-keep-muted">
+                  <span class="px-2 py-0.5 rounded-full bg-gray-100">${groupCount} ${groupCount === 1 ? 'group' : 'groups'}</span>
+                  <span class="px-2 py-0.5 rounded-full bg-blue-50 text-keep-blue">${totalActive} active</span>
+                  <span class="px-2 py-0.5 rounded-full bg-green-50 text-keep-green">${totalDone} done</span>
+                  <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">${totalArchived} archived</span>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderChecklistView() {
+      const main = document.getElementById('app-main');
+      const list = getCurrentList();
+      if (!list) {
+        currentListId = null;
+        renderHomeView();
+        return;
+      }
+
+      const groupsHtml = list.groups.map(grp => renderGroupCard(grp)).join('');
+
+      main.innerHTML = `
+        <div class="space-y-4">
+          ${groupsHtml || `
+            <div class="bg-white rounded-2xl border border-dashed border-gray-300 p-8 text-center">
+              <p class="text-sm text-keep-muted mb-3">This checklist has no task groups yet.</p>
+              <button id="btn-empty-add-group" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-keep-blueLight text-keep-blue text-sm font-semibold hover:bg-blue-100 transition">
+                ${ICONS.plus} Add First Group
+              </button>
+            </div>
+          `}
+
+          <!-- Bottom Add Group CTA -->
+          <button id="btn-add-group-bottom" class="w-full py-3 rounded-2xl border border-dashed border-gray-300 hover:border-keep-blue hover:bg-keep-blueLight/40 text-keep-muted hover:text-keep-blue text-sm font-semibold flex items-center justify-center gap-2 transition active:scale-[0.99]">
+            ${ICONS.plus}
+            <span>Add Task Group</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderGroupCard(grp) {
+      const totalItems = grp.active.length + grp.done.length + grp.archived.length;
+
+      return `
+        <section data-group-id="${grp.id}" class="bg-white rounded-2xl border border-keep-border shadow-sm overflow-hidden transition-all">
+          <!-- Group Header -->
+          <div class="flex items-center gap-1.5 px-3 py-2.5 bg-gray-50/70 border-b ${grp.collapsed ? 'border-transparent' : 'border-keep-border'}">
+            <button data-toggle-group="${grp.id}" class="p-1.5 rounded-lg hover:bg-gray-200/70 text-keep-muted transition shrink-0" aria-label="Toggle group">
+              <span class="block transition-transform duration-200 ${grp.collapsed ? '-rotate-90' : ''}">
+                ${ICONS.chevronDown}
+              </span>
+            </button>
+
+            <input
+              data-group-title-input="${grp.id}"
+              type="text"
+              value="${escapeAttr(grp.title)}"
+              class="inline-input text-[15px] font-semibold text-keep-text px-1.5 py-1 rounded-lg hover:bg-white focus:bg-white focus:ring-2 focus:ring-blue-100 transition min-w-0 flex-1"
+              aria-label="Group title"
+            />
+
+            <span class="text-[11px] font-medium text-keep-muted px-2 py-0.5 rounded-full bg-white border border-gray-200 shrink-0">
+              ${totalItems}
+            </span>
+
+            <button data-delete-group="${grp.id}" class="p-1.5 rounded-lg hover:bg-keep-redLight text-keep-muted hover:text-keep-red transition shrink-0" title="Delete group" aria-label="Delete group">
+              ${ICONS.trash}
+            </button>
+          </div>
+
+          <!-- Group Body -->
+          <div class="${grp.collapsed ? 'hidden' : 'p-2.5 sm:p-3 space-y-2.5'}">
+            <!-- Quick Add Item Input (adds to Active) -->
+            <form data-add-item-form="${grp.id}" class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-gray-200 focus-within:border-keep-blue focus-within:ring-2 focus-within:ring-blue-50 bg-white transition">
+              <span class="text-keep-muted shrink-0">${ICONS.plus}</span>
+              <input
+                type="text"
+                placeholder="Add item to Active..."
+                class="inline-input text-sm py-1 text-keep-text placeholder:text-gray-400"
+                autocomplete="off"
+              />
+              <button type="submit" class="px-2.5 py-1 rounded-lg bg-keep-blue text-white text-xs font-semibold hover:bg-blue-700 transition shrink-0">
+                Add
+              </button>
+            </form>
+
+            <!-- Category 1: ACTIVE -->
+            ${renderCategorySection(grp.id, 'active', 'Active', grp.active, 'border-blue-100 bg-blue-50/20', 'text-keep-blue')}
+
+            <!-- Category 2: DONE -->
+            ${renderCategorySection(grp.id, 'done', 'Done', grp.done, 'border-emerald-100 bg-emerald-50/20', 'text-keep-green')}
+
+            <!-- Category 3: ARCHIVED -->
+            ${renderCategorySection(grp.id, 'archived', 'Archived', grp.archived, 'border-gray-200 bg-gray-50/70', 'text-keep-muted')}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderCategorySection(groupId, category, label, items, wrapperClass, labelColor) {
+      return `
+        <div
+          data-dropzone="true"
+          data-group-id="${groupId}"
+          data-category="${category}"
+          class="rounded-xl border ${wrapperClass} p-2 transition-colors min-h-[52px]"
+        >
+          <div class="flex items-center justify-between px-1 mb-1.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wider ${labelColor}">${label}</span>
+            <span class="text-[11px] font-medium text-keep-muted">${items.length}</span>
+          </div>
+
+          <div data-items-container="true" class="space-y-1.5">
+            ${items.length === 0
+              ? `<div class="text-[12px] text-gray-400 italic px-2 py-1.5 rounded-lg text-center border border-dashed border-gray-200/80">Drop items here</div>`
+              : items.map(item => renderItemRow(groupId, category, item)).join('')
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderItemRow(groupId, category, item) {
+      const isEditing = editingItemId === item.id;
+      const isActive = category === 'active';
+      const isDone = category === 'done';
+      const isArchived = category === 'archived';
+
+      let leadingControl = '';
+      if (isActive) {
+        leadingControl = `
+          <button
+            data-action-check="${item.id}"
+            data-group-id="${groupId}"
+            data-category="${category}"
+            class="w-5 h-5 rounded-md border-2 border-gray-400 hover:border-keep-blue hover:bg-blue-50 flex items-center justify-center shrink-0 transition"
+            title="Mark as Done"
+            aria-label="Mark as Done"
+          ></button>
+        `;
+      } else if (isDone) {
+        leadingControl = `
+          <button
+            data-action-uncheck="${item.id}"
+            data-group-id="${groupId}"
+            data-category="${category}"
+            class="w-5 h-5 rounded-md bg-keep-green border-2 border-keep-green text-white flex items-center justify-center shrink-0 hover:bg-emerald-700 transition"
+            title="Move back to Active"
+            aria-label="Move back to Active"
+          >${ICONS.check}</button>
+        `;
+      } else {
+        leadingControl = `
+          <button
+            data-action-restore="${item.id}"
+            data-group-id="${groupId}"
+            data-category="${category}"
+            class="p-1 -ml-1 rounded-lg text-keep-muted hover:text-keep-blue hover:bg-blue-50 flex items-center justify-center shrink-0 transition"
+            title="Restore to Active"
+            aria-label="Restore to Active"
+          >${ICONS.restore}</button>
+        `;
+      }
+
+      const trailingControls = isArchived
+        ? `
+          <button
+            data-action-delete-archived="${item.id}"
+            data-group-id="${groupId}"
+            class="p-1.5 rounded-lg text-keep-muted hover:text-keep-red hover:bg-keep-redLight transition shrink-0"
+            title="Delete permanently"
+            aria-label="Delete permanently"
+          >${ICONS.trash}</button>
+        `
+        : `
+          <button
+            data-action-archive="${item.id}"
+            data-group-id="${groupId}"
+            data-category="${category}"
+            class="p-1.5 rounded-lg text-keep-muted hover:text-amber-700 hover:bg-amber-50 transition shrink-0"
+            title="Send to Archive"
+            aria-label="Send to Archive"
+          >${ICONS.cross}</button>
+        `;
+
+      return `
+        <div
+          data-item-row="true"
+          data-item-id="${item.id}"
+          data-group-id="${groupId}"
+          data-category="${category}"
+          class="no-select flex items-center gap-1.5 px-2 py-2 rounded-xl bg-white border border-gray-200/90 hover:border-gray-300 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition"
+        >
+          <!-- Drag Handle -->
+          <div
+            data-drag-handle="true"
+            class="drag-handle p-1 -ml-1 text-gray-300 hover:text-gray-500 shrink-0"
+            title="Drag to reorder or move"
+          >
+            ${ICONS.grip}
+          </div>
+
+          <!-- Leading checkbox / restore -->
+          ${leadingControl}
+
+          <!-- Item Text / Inline Edit -->
+          <div class="flex-1 min-w-0 px-1">
+            ${isEditing
+              ? `<input
+                  data-edit-input="${item.id}"
+                  data-group-id="${groupId}"
+                  data-category="${category}"
+                  type="text"
+                  value="${escapeAttr(item.text)}"
+                  class="inline-input text-sm py-0.5 border-b border-keep-blue text-keep-text"
+                  autocomplete="off"
+                />`
+              : `<div
+                  data-item-text="${item.id}"
+                  class="text-sm leading-snug break-words cursor-text ${isArchived ? 'line-through text-gray-400' : isDone ? 'text-keep-text/80' : 'text-keep-text'}"
+                >${escapeHtml(item.text)}</div>`
+            }
+          </div>
+
+          <!-- Context Menu Trigger (⋮) -->
+          <button
+            data-open-menu="${item.id}"
+            data-group-id="${groupId}"
+            data-category="${category}"
+            class="p-1.5 rounded-lg text-gray-400 hover:text-keep-text hover:bg-gray-100 transition shrink-0"
+            title="More options"
+            aria-label="More options"
+          >
+            ${ICONS.more}
+          </button>
+
+          <!-- Cross (Archive) or Trash (Delete if Archived) -->
+          ${trailingControls}
+        </div>
+      `;
+    }
+
+    /*************************************************************************
+     * EVENT BINDINGS
+     *************************************************************************/
+    function bindDynamicEvents() {
+      // Home header
+      const btnNewListTop = document.getElementById('btn-new-list-top');
+      if (btnNewListTop) {
+        btnNewListTop.onclick = () => openTextModal({
+          title: 'New Checklist',
+          label: 'Checklist Title',
+          placeholder: 'e.g., Travel Packing, Project Launch...',
+          submitLabel: 'Create',
+          onSubmit: createNewList
+        });
+      }
+
+      const btnEmptyNewList = document.getElementById('btn-empty-new-list');
+      if (btnEmptyNewList) btnEmptyNewList.onclick = btnNewListTop?.onclick;
+
+      // Home cards
+      document.querySelectorAll('[data-open-list]').forEach(card => {
+        card.onclick = (e) => {
+          if (e.target.closest('button')) return;
+          currentListId = card.getAttribute('data-open-list');
+          render();
+        };
+      });
+
+      document.querySelectorAll('[data-rename-list]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const id = btn.getAttribute('data-rename-list');
+          const list = state.lists.find(l => l.id === id);
+          if (!list) return;
+          openTextModal({
+            title: 'Rename Checklist',
+            label: 'New Title',
+            placeholder: 'Checklist title',
+            initialValue: list.title,
+            submitLabel: 'Save',
+            onSubmit: (val) => renameList(id, val)
+          });
+        };
+      });
+
+      document.querySelectorAll('[data-delete-list]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const id = btn.getAttribute('data-delete-list');
+          const list = state.lists.find(l => l.id === id);
+          if (!list) return;
+          openConfirmModal({
+            title: 'Delete checklist?',
+            message: `This will permanently delete "${list.title}" and all its task groups.`,
+            confirmLabel: 'Delete',
+            onConfirm: () => deleteList(id)
+          });
+        };
+      });
+
+      // Checklist view header
+      const btnBack = document.getElementById('btn-back-home');
+      if (btnBack) {
+        btnBack.onclick = () => {
+          currentListId = null;
+          editingItemId = null;
+          render();
+        };
+      }
+
+      const listTitleInput = document.getElementById('list-title-input');
+      if (listTitleInput) {
+        listTitleInput.onchange = () => {
+          const val = listTitleInput.value.trim();
+          const list = getCurrentList();
+          if (val && list) {
+            list.title = val;
+            touchList(list);
+            saveState();
+          } else if (list) {
+            listTitleInput.value = list.title;
+          }
+        };
+        listTitleInput.onkeydown = (e) => {
+          if (e.key === 'Enter') listTitleInput.blur();
+        };
+      }
+
+      const btnAddGroupTop = document.getElementById('btn-add-group-top');
+      if (btnAddGroupTop) btnAddGroupTop.onclick = () => addGroup(currentListId);
+
+      const btnAddGroupBottom = document.getElementById('btn-add-group-bottom');
+      if (btnAddGroupBottom) btnAddGroupBottom.onclick = () => addGroup(currentListId);
+
+      const btnEmptyAddGroup = document.getElementById('btn-empty-add-group');
+      if (btnEmptyAddGroup) btnEmptyAddGroup.onclick = () => addGroup(currentListId);
+
+      const btnDelCurrList = document.getElementById('btn-delete-current-list');
+      if (btnDelCurrList) {
+        btnDelCurrList.onclick = () => {
+          const list = getCurrentList();
+          if (!list) return;
+          openConfirmModal({
+            title: 'Delete checklist?',
+            message: `This will permanently delete "${list.title}" and all its task groups.`,
+            confirmLabel: 'Delete',
+            onConfirm: () => deleteList(list.id)
+          });
+        };
+      }
+
+      // Group actions
+      document.querySelectorAll('[data-toggle-group]').forEach(btn => {
+        btn.onclick = () => toggleGroupCollapse(btn.getAttribute('data-toggle-group'));
+      });
+
+      document.querySelectorAll('[data-group-title-input]').forEach(input => {
+        const groupId = input.getAttribute('data-group-title-input');
+        input.onchange = () => renameGroup(groupId, input.value);
+        input.onkeydown = (e) => {
+          if (e.key === 'Enter') input.blur();
+        };
+      });
+
+      document.querySelectorAll('[data-delete-group]').forEach(btn => {
+        btn.onclick = () => {
+          const groupId = btn.getAttribute('data-delete-group');
+          const grp = getCurrentList()?.groups.find(g => g.id === groupId);
+          if (!grp) return;
+          openConfirmModal({
+            title: 'Delete task group?',
+            message: `Delete "${grp.title}" and all items inside its Active, Done, and Archived categories?`,
+            confirmLabel: 'Delete Group',
+            onConfirm: () => deleteGroup(groupId)
+          });
+        };
+      });
+
+      // Quick add item form
+      document.querySelectorAll('[data-add-item-form]').forEach(form => {
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          const groupId = form.getAttribute('data-add-item-form');
+          const input = form.querySelector('input');
+          if (!input.value.trim()) return;
+          addItem(groupId, input.value);
+        };
+      });
+
+      // Item state transitions
+      document.querySelectorAll('[data-action-check]').forEach(btn => {
+        btn.onclick = () => moveItemBetweenCategories(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-category'),
+          btn.getAttribute('data-action-check'),
+          'done',
+          'Moved to Done'
+        );
+      });
+
+      document.querySelectorAll('[data-action-uncheck]').forEach(btn => {
+        btn.onclick = () => moveItemBetweenCategories(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-category'),
+          btn.getAttribute('data-action-uncheck'),
+          'active',
+          'Moved back to Active'
+        );
+      });
+
+      document.querySelectorAll('[data-action-archive]').forEach(btn => {
+        btn.onclick = () => moveItemBetweenCategories(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-category'),
+          btn.getAttribute('data-action-archive'),
+          'archived',
+          'Sent to Archive'
+        );
+      });
+
+      document.querySelectorAll('[data-action-restore]').forEach(btn => {
+        btn.onclick = () => moveItemBetweenCategories(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-category'),
+          btn.getAttribute('data-action-restore'),
+          'active',
+          'Restored to Active'
+        );
+      });
+
+      document.querySelectorAll('[data-action-delete-archived]').forEach(btn => {
+        btn.onclick = () => deleteArchivedItem(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-action-delete-archived')
+        );
+      });
+
+      // Context menu button (⋮)
+      document.querySelectorAll('[data-open-menu]').forEach(btn => {
+        btn.onclick = () => openItemActionSheet(
+          btn.getAttribute('data-group-id'),
+          btn.getAttribute('data-category'),
+          btn.getAttribute('data-open-menu')
+        );
+      });
+
+      // Inline item editing
+      document.querySelectorAll('[data-item-text]').forEach(div => {
+        div.onclick = () => {
+          if (dragState.hasMoved || longPressTriggered) return;
+          editingItemId = div.getAttribute('data-item-text');
+          render();
+          setTimeout(() => {
+            const input = document.querySelector(`[data-edit-input="${editingItemId}"]`);
+            if (input) {
+              input.focus();
+              input.setSelectionRange(input.value.length, input.value.length);
+            }
+          }, 20);
+        };
+      });
+
+      document.querySelectorAll('[data-edit-input]').forEach(input => {
+        const groupId = input.getAttribute('data-group-id');
+        const category = input.getAttribute('data-category');
+        const itemId = input.getAttribute('data-edit-input');
+        let committed = false;
+        const commit = () => {
+          if (committed) return;
+          committed = true;
+          updateItemText(groupId, category, itemId, input.value);
+        };
+        input.onblur = commit;
+        input.onkeydown = (e) => {
+          if (e.key === 'Enter') commit();
+          if (e.key === 'Escape') {
+            committed = true;
+            editingItemId = null;
+            render();
+          }
+        };
+      });
+
+      // Bind unified pointer-based Drag & Drop + Long-Press
+      bindPointerInteractions();
+    }
+
+    /*************************************************************************
+     * UNIFIED POINTER DRAG & DROP + LONG PRESS (Mobile Touch & Desktop Mouse)
+     *************************************************************************/
+    let longPressTimer = null;
+    let longPressTriggered = false;
+
+    const dragState = {
+      active: false,
+      hasMoved: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      offsetX: 0,
+      offsetY: 0,
+      itemId: null,
+      fromGroupId: null,
+      fromCategory: null,
+      sourceEl: null,
+      ghostEl: null,
+      indicatorEl: null,
+      targetGroupId: null,
+      targetCategory: null,
+      targetIndex: 0
+    };
+
+    function createIndicator() {
+      const el = document.createElement('div');
+      el.className = 'drop-indicator-line';
+      return el;
+    }
+
+    function clearDropHighlights() {
+      document.querySelectorAll('.drop-zone-active').forEach(z => z.classList.remove('drop-zone-active'));
+      if (dragState.indicatorEl && dragState.indicatorEl.parentNode) {
+        dragState.indicatorEl.remove();
+      }
+    }
+
+    function bindPointerInteractions() {
+      document.querySelectorAll('[data-item-row="true"]').forEach(row => {
+        const handle = row.querySelector('[data-drag-handle="true"]');
+
+        // Drag immediately via drag handle
+        if (handle) {
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            e.preventDefault();
+            e.stopPropagation();
+            startDrag(row, e);
+          });
+        }
+
+        // Long press anywhere else on the item row (~450ms)
+        row.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('button') || e.target.closest('input') || e.target.closest('[data-drag-handle="true"]')) {
+            return;
+          }
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+          longPressTriggered = false;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          const groupId = row.getAttribute('data-group-id');
+          const category = row.getAttribute('data-category');
+          const itemId = row.getAttribute('data-item-id');
+
+          clearTimeout(longPressTimer);
+          longPressTimer = setTimeout(() => {
+            longPressTriggered = true;
+            if (navigator.vibrate) navigator.vibrate(25);
+            openItemActionSheet(groupId, category, itemId);
+          }, 450);
+
+          const cancelLongPress = (moveEvent) => {
+            if (moveEvent && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 10) {
+              clearTimeout(longPressTimer);
+              cleanup();
+            }
+          };
+
+          const cleanup = () => {
+            clearTimeout(longPressTimer);
+            window.removeEventListener('pointermove', cancelLongPress);
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+          };
+
+          window.addEventListener('pointermove', cancelLongPress);
+          window.addEventListener('pointerup', cleanup);
+          window.addEventListener('pointercancel', cleanup);
+        });
+      });
+    }
+
+    function startDrag(row, e) {
+      const rect = row.getBoundingClientRect();
+      dragState.active = true;
+      dragState.hasMoved = false;
+      dragState.pointerId = e.pointerId;
+      dragState.startX = e.clientX;
+      dragState.startY = e.clientY;
+      dragState.offsetX = e.clientX - rect.left;
+      dragState.offsetY = e.clientY - rect.top;
+      dragState.itemId = row.getAttribute('data-item-id');
+      dragState.fromGroupId = row.getAttribute('data-group-id');
+      dragState.fromCategory = row.getAttribute('data-category');
+      dragState.sourceEl = row;
+      dragState.targetGroupId = dragState.fromGroupId;
+      dragState.targetCategory = dragState.fromCategory;
+      dragState.indicatorEl = createIndicator();
+
+      // Create floating ghost clone
+      const ghost = row.cloneNode(true);
+      ghost.classList.add('drag-ghost');
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.left = `${rect.left}px`;
+      ghost.style.top = `${rect.top}px`;
+      document.body.appendChild(ghost);
+      dragState.ghostEl = ghost;
+
+      row.classList.add('drag-source-placeholder');
+
+      window.addEventListener('pointermove', onDragMove, { passive: false });
+      window.addEventListener('pointerup', onDragEnd);
+      window.addEventListener('pointercancel', onDragEnd);
+    }
+
+    function onDragMove(e) {
+      if (!dragState.active) return;
+      e.preventDefault();
+      dragState.hasMoved = true;
+
+      // Move ghost
+      if (dragState.ghostEl) {
+        dragState.ghostEl.style.left = `${e.clientX - dragState.offsetX}px`;
+        dragState.ghostEl.style.top = `${e.clientY - dragState.offsetY}px`;
+      }
+
+      // Auto-scroll near viewport edges
+      const edge = 72;
+      if (e.clientY < edge) window.scrollBy(0, -10);
+      else if (window.innerHeight - e.clientY < edge) window.scrollBy(0, 10);
+
+      // Find dropzone under pointer
+      clearDropHighlights();
+      const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+      const dropzone = elUnder?.closest('[data-dropzone="true"]');
+      if (!dropzone) return;
+
+      dropzone.classList.add('drop-zone-active');
+      const targetGroupId = dropzone.getAttribute('data-group-id');
+      const targetCategory = dropzone.getAttribute('data-category');
+      const itemsContainer = dropzone.querySelector('[data-items-container="true"]');
+      const itemRows = Array.from(itemsContainer.querySelectorAll('[data-item-row="true"]'));
+
+      let insertIndex = itemRows.length;
+      let insertBeforeEl = null;
+
+      for (let i = 0; i < itemRows.length; i++) {
+        const r = itemRows[i].getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) {
+          insertIndex = i;
+          insertBeforeEl = itemRows[i];
+          break;
+        }
+      }
+
+      dragState.targetGroupId = targetGroupId;
+      dragState.targetCategory = targetCategory;
+      dragState.targetIndex = insertIndex;
+
+      if (insertBeforeEl) {
+        itemsContainer.insertBefore(dragState.indicatorEl, insertBeforeEl);
+      } else {
+        itemsContainer.appendChild(dragState.indicatorEl);
+      }
+    }
+
+    function onDragEnd() {
+      if (!dragState.active) return;
+
+      window.removeEventListener('pointermove', onDragMove);
+      window.removeEventListener('pointerup', onDragEnd);
+      window.removeEventListener('pointercancel', onDragEnd);
+
+      clearDropHighlights();
+      if (dragState.ghostEl) dragState.ghostEl.remove();
+      if (dragState.sourceEl) dragState.sourceEl.classList.remove('drag-source-placeholder');
+
+      const {
+        hasMoved,
+        fromGroupId,
+        fromCategory,
+        itemId,
+        targetGroupId,
+        targetCategory,
+        targetIndex
+      } = dragState;
+
+      dragState.active = false;
+      dragState.ghostEl = null;
+      dragState.sourceEl = null;
+
+      if (hasMoved && targetGroupId && targetCategory) {
+        relocateItemByDrop(fromGroupId, fromCategory, itemId, targetGroupId, targetCategory, targetIndex);
+      }
+
+      setTimeout(() => {
+        dragState.hasMoved = false;
+      }, 50);
+    }
+
+    // Boot
+    render();
+  </script>
+</body>
+</html>
